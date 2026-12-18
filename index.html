@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Absensi QR & Persentase Kehadiran</title>
+<title>Absensi QR KSM</title>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
@@ -45,7 +45,7 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>📋 Absensi QR & Persentase</h1>
+  <h1>📋 Absensi QR KSM</h1>
 
   <div class="tabs">
     <button class="tab active" onclick="showTab('scan', this)">📷 Scan QR</button>
@@ -74,26 +74,18 @@
   <!-- TAB SISWA -->
   <div id="tab-siswa" class="hidden">
     <div class="card">
-      <h3>Tambah Siswa</h3>
-      <div class="row">
-        <input id="inpNama" placeholder="Nama Siswa" style="flex:1; min-width:160px">
-        <input id="inpKelas" placeholder="Kelas / NIS (opsional)" style="width:160px">
-        <button onclick="addStudent()">+ Tambah</button>
-      </div>
-      <p style="font-size:12px;color:#94a3b8">ID unik dibuat otomatis. QR berisi kode siswa.</p>
+      <h3>Daftar Siswa (dari Google Sheets)</h3>
+      <p style="font-size:12px;color:#94a3b8">Data siswa diambil dari tab "Siswa" di spreadsheet.</p>
+      <table>
+        <thead><tr><th>Nama</th><th>Kelas</th><th>ID QR</th></tr></thead>
+        <tbody id="studentTbody"></tbody>
+      </table>
     </div>
     <div class="card">
       <div class="row" style="justify-content:space-between">
-        <h3>Daftar Siswa & Kartu QR</h3>
-        <div>
-          <button class="secondary" onclick="renderQRCards()">🔄 Tampilkan QR</button>
-          <button onclick="window.print()">🖨️ Print Kartu QR</button>
-        </div>
+        <h3>Kartu QR</h3>
+        <button onclick="window.print()">🖨️ Print Kartu QR</button>
       </div>
-      <table>
-        <thead><tr><th>Nama</th><th>Kelas/NIS</th><th>ID QR</th><th>Aksi</th></tr></thead>
-        <tbody id="studentTbody"></tbody>
-      </table>
       <div id="printArea" style="margin-top:16px">
         <div id="qrGrid" class="qr-grid"></div>
       </div>
@@ -108,11 +100,10 @@
         <label>Total Hari / Pertemuan (target):</label>
         <input type="number" id="totalDays" value="20" min="1" style="width:90px" onchange="saveSettings(); renderRekap()">
         <button class="secondary" onclick="exportCSV()">⬇ Export CSV</button>
-        <button class="danger" onclick="resetData()">🗑 Reset Semua Data</button>
       </div>
     </div>
     <div class="card">
-      <h3>Rekap Kehadiran</h3>
+      <h3>Rekap Kehadiran Bulan Ini</h3>
       <table>
         <thead>
           <tr>
@@ -131,24 +122,63 @@
 </div>
 
 <script>
-// ===== STORAGE =====
-let students = JSON.parse(localStorage.getItem('abs_students') || '[]');
-let attendance = JSON.parse(localStorage.getItem('abs_attendance') || '[]');
+// ===== KONFIGURASI API =====
+const API_URL = 'https://script.google.com/macros/s/AKfycbzL4x4SCn0wzwbnULmDrXotQYCe0bW7HdsILQRnpDxhkiodEWR9sUtxIIlb_8TWwX4-/exec'; // contoh: https://script.google.com/macros/s/AKfycb.../exec
+
+// ===== STATE =====
+let students = [];
+let attendance = [];
 let totalDays = parseInt(localStorage.getItem('abs_total_days') || '20');
 
 const todayStr = () => new Date().toISOString().split('T')[0];
 document.getElementById('scanDate').value = todayStr();
 document.getElementById('totalDays').value = totalDays;
 
+// ===== API HELPER =====
+async function apiGet(action, params = {}) {
+  const url = new URL(API_URL);
+  url.searchParams.set('action', action);
+  Object.keys(params).forEach(k => url.searchParams.set(k, params[k]));
+  const res = await fetch(url.toString());
+  return res.json();
+}
+
+async function apiPost(data) {
+  // Gunakan Content-Type text/plain untuk menghindari preflight CORS
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    body: JSON.stringify(data)
+  });
+  return res.json();
+}
+
+// ===== LOAD DATA =====
+async function loadStudents() {
+  try {
+    const result = await apiGet('getStudents');
+    students = result.students || [];
+    renderStudents();
+    renderQRCards();
+  } catch (err) {
+    console.error('Gagal memuat siswa:', err);
+    document.getElementById('studentTbody').innerHTML = '<tr><td colspan="3">Gagal memuat data siswa. Periksa koneksi/API.</td></tr>';
+  }
+}
+
+async function loadAttendance() {
+  try {
+    const now = new Date();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const result = await apiGet('getAttendance', { month });
+    attendance = result.attendance || [];
+    renderRekap();
+    renderLastScans();
+  } catch (err) {
+    console.error('Gagal memuat absensi:', err);
+  }
+}
+
 // ===== UTIL =====
-function saveAll() {
-  localStorage.setItem('abs_students', JSON.stringify(students));
-  localStorage.setItem('abs_attendance', JSON.stringify(attendance));
-}
-function saveSettings() {
-  totalDays = Math.max(1, parseInt(document.getElementById('totalDays').value) || 20);
-  localStorage.setItem('abs_total_days', totalDays);
-}
 function showTab(name, btn) {
   document.querySelectorAll('.tabs .tab').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
@@ -156,9 +186,10 @@ function showTab(name, btn) {
     document.getElementById('tab-'+t).classList.toggle('hidden', t !== name);
   });
   if (name === 'siswa') renderStudents();
-  if (name === 'rekap') renderRekap();
+  if (name === 'rekap') { loadAttendance(); renderRekap(); }
   if (name === 'scan') renderLastScans();
 }
+
 function beep(freq = 880, duration = 0.15) {
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -172,26 +203,6 @@ function beep(freq = 880, duration = 0.15) {
 }
 
 // ===== SISWA =====
-function addStudent() {
-  const nama = document.getElementById('inpNama').value.trim();
-  const kelas = document.getElementById('inpKelas').value.trim();
-  if (!nama) return alert('Nama wajib diisi');
-  const id = 'S' + Date.now().toString(36).toUpperCase() + Math.floor(Math.random()*90+10);
-  students.push({ id, nama, kelas });
-  saveAll();
-  document.getElementById('inpNama').value = '';
-  document.getElementById('inpKelas').value = '';
-  renderStudents();
-  renderQRCards();
-}
-function deleteStudent(id) {
-  if (!confirm('Hapus siswa ini?')) return;
-  students = students.filter(s => s.id !== id);
-  attendance = attendance.filter(a => a.studentId !== id);
-  saveAll();
-  renderStudents();
-  renderQRCards();
-}
 function renderStudents() {
   const tb = document.getElementById('studentTbody');
   tb.innerHTML = students.map(s => `
@@ -199,10 +210,10 @@ function renderStudents() {
       <td>${escapeHtml(s.nama)}</td>
       <td>${escapeHtml(s.kelas || '-')}</td>
       <td><code>${s.id}</code></td>
-      <td><button class="danger" onclick="deleteStudent('${s.id}')">Hapus</button></td>
     </tr>
-  `).join('') || '<tr><td colspan="4">Belum ada siswa</td></tr>';
+  `).join('') || '<tr><td colspan="3">Belum ada siswa</td></tr>';
 }
+
 function renderQRCards() {
   const grid = document.getElementById('qrGrid');
   grid.innerHTML = '';
@@ -215,7 +226,7 @@ function renderQRCards() {
     const p = document.createElement('p'); p.textContent = (s.kelas ? s.kelas + ' • ' : '') + s.id;
     card.appendChild(h4); card.appendChild(p);
     grid.appendChild(card);
-    new QRCode(qrDiv, { text: 'ABSEN|' + s.id, width: 140, height: 140 });
+    new QRCode(qrDiv, { text: s.id, width: 140, height: 140 });
   });
 }
 
@@ -241,6 +252,7 @@ async function startScanner() {
     alert('Gagal buka kamera: ' + err + '\nPastikan izin kamera diberikan & situs memakai HTTPS.');
   }
 }
+
 async function stopScanner() {
   if (html5QrCode && scanning) {
     await html5QrCode.stop();
@@ -255,15 +267,12 @@ async function stopScanner() {
 let lastScanId = null;
 let lastScanTime = 0;
 
-function onScanSuccess(decodedText) {
+async function onScanSuccess(decodedText) {
   const now = Date.now();
-  if (decodedText === lastScanId && now - lastScanTime < 3000) return; // hindari duplikat cepat
+  if (decodedText === lastScanId && now - lastScanTime < 3000) return;
   lastScanId = decodedText; lastScanTime = now;
 
-  let studentId = null;
-  if (decodedText.startsWith('ABSEN|')) studentId = decodedText.split('|')[1];
-  else studentId = decodedText.trim();
-
+  const studentId = decodedText.trim();
   const student = students.find(s => s.id === studentId);
   if (!student) {
     beep(300, 0.25);
@@ -272,38 +281,56 @@ function onScanSuccess(decodedText) {
   }
 
   const date = document.getElementById('scanDate').value || todayStr();
-  const already = attendance.find(a => a.studentId === student.id && a.date === date);
-  if (already) {
-    beep(500, 0.15);
-    document.getElementById('scanStatus').textContent = `⚠️ ${student.nama} sudah absen tanggal ${date} (${already.time})`;
-    return;
-  }
+  const jam = new Date().toLocaleTimeString('id-ID', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
 
-  const time = new Date().toLocaleTimeString('id-ID', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
-  attendance.push({ studentId: student.id, date, time, status: 'Hadir' });
-  saveAll();
-  beep(880, 0.12);
-  document.getElementById('scanStatus').textContent = `✅ ${student.nama} tercatat HADIR (${date} ${time})`;
-  renderLastScans();
+  // Kirim ke Google Sheets
+  try {
+    const result = await apiPost({
+      studentId: student.id,
+      nama: student.nama,
+      kelas: student.kelas || '',
+      tanggal: date,
+      jam: jam,
+      status: 'Hadir'
+    });
+
+    if (result.status === 'duplicate') {
+      beep(500, 0.15);
+      document.getElementById('scanStatus').textContent = `⚠️ ${student.nama} sudah absen tanggal ${date}`;
+    } else if (result.status === 'success') {
+      beep(880, 0.12);
+      document.getElementById('scanStatus').textContent = `✅ ${student.nama} tercatat HADIR (${date} ${jam})`;
+      await loadAttendance(); // refresh rekap
+    } else {
+      beep(300, 0.25);
+      document.getElementById('scanStatus').textContent = '❌ Gagal menyimpan: ' + (result.message || 'Error');
+    }
+  } catch (err) {
+    beep(300, 0.25);
+    document.getElementById('scanStatus').textContent = '❌ Gagal terhubung ke server: ' + err.message;
+  }
 }
 
 function renderLastScans() {
   const date = document.getElementById('scanDate').value || todayStr();
-  const todayList = attendance.filter(a => a.date === date).sort((a,b)=>b.time.localeCompare(a.time));
+  const todayList = attendance.filter(a => a.tanggal === date).sort((a,b)=> (b.jam||'').localeCompare(a.jam||''));
   const el = document.getElementById('lastScans');
   if (!todayList.length) { el.textContent = 'Belum ada scan pada tanggal ini.'; return; }
   el.innerHTML = '<table><thead><tr><th>Jam</th><th>Nama</th><th>Kelas</th><th>Status</th></tr></thead><tbody>' +
-    todayList.map(a => {
-      const s = students.find(x => x.id === a.studentId) || { nama:'?', kelas:'-' };
-      return `<tr><td>${a.time}</td><td>${escapeHtml(s.nama)}</td><td>${escapeHtml(s.kelas||'-')}</td><td><span class="badge ok">Hadir</span></td></tr>`;
-    }).join('') + '</tbody></table>';
+    todayList.map(a => `<tr><td>${a.jam}</td><td>${escapeHtml(a.nama)}</td><td>${escapeHtml(a.kelas||'-')}</td><td><span class="badge ok">${a.status}</span></td></tr>`).join('') +
+    '</tbody></table>';
 }
 
 // ===== REKAP =====
+function saveSettings() {
+  totalDays = Math.max(1, parseInt(document.getElementById('totalDays').value) || 20);
+  localStorage.setItem('abs_total_days', totalDays);
+}
+
 function renderRekap() {
   totalDays = parseInt(document.getElementById('totalDays').value) || 20;
   const tb = document.getElementById('rekapTbody');
-  const uniqueDates = new Set(attendance.map(a => a.date));
+  const uniqueDates = new Set(attendance.map(a => a.tanggal));
   tb.innerHTML = students.map(s => {
     const hadir = attendance.filter(a => a.studentId === s.id && a.status === 'Hadir').length;
     const pct = Math.min(100, Math.round((hadir / totalDays) * 100));
@@ -321,7 +348,7 @@ function renderRekap() {
     `Rumus: (Jumlah Hadir ÷ ${totalDays} hari target) × 100%. Hari unik tercatat: ${uniqueDates.size} hari.`;
 }
 
-// ===== EXPORT & RESET =====
+// ===== EXPORT CSV =====
 function exportCSV() {
   let rows = [['Nama','Kelas','ID QR','Hadir','Total Hari','Persentase']];
   students.forEach(s => {
@@ -336,19 +363,14 @@ function exportCSV() {
   a.href = url; a.download = 'rekap_absensi.csv'; a.click();
   URL.revokeObjectURL(url);
 }
-function resetData() {
-  if (!confirm('Hapus SEMUA siswa dan data absensi?')) return;
-  students = []; attendance = [];
-  saveAll();
-  renderStudents(); renderQRCards(); renderRekap(); renderLastScans();
-}
+
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
 
-// init
-renderStudents();
-renderQRCards();
+// ===== INIT =====
+loadStudents();
+loadAttendance();
 </script>
 </body>
 </html>
